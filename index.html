@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HabariHub — Kenya News Aggregator</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-top">
+      <div class="brand">
+        <span class="brand-mark"></span>
+        <div>
+          <h1>Habari<span>Hub</span></h1>
+          <p class="tagline">Kenya's All-in-One Press Digest</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <span id="status-badge" class="status-badge online">Live</span>
+
+        <!-- Light / Dark Theme Toggle Switch -->
+        <label class="theme-switch" title="Toggle Dark Mode">
+          <input type="checkbox" id="theme-toggle" />
+          <span class="slider">
+            <span class="icon-sun">☀</span>
+            <span class="icon-moon">☾</span>
+          </span>
+        </label>
+
+        <button id="refresh-btn" class="icon-btn" title="Refresh News">↻</button>
+      </div>
+    </div>
+
+    <div class="search-bar">
+      <input type="text" id="search-input" placeholder="Search headlines across Nation, Standard, Citizen, Tuko..." />
+    </div>
+
+    <nav class="filter-pills" id="category-filters">
+      <button class="pill active" data-source="all">All Sources</button>
+      <button class="pill" data-source="saved">★ Saved</button>
+      <button class="pill" data-source="Nation">Nation</button>
+      <button class="pill" data-source="Standard">Standard</button>
+      <button class="pill" data-source="Citizen">Citizen</button>
+      <button class="pill" data-source="Tuko">Tuko</button>
+      <button class="pill" data-source="The Star">The Star</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div class="feed-header-bar">
+      <div id="feed-meta" class="feed-meta">Loading latest headlines...</div>
+      <div id="date-display" class="date-display"></div>
+    </div>
+
+    <div id="news-feed" class="news-feed"></div>
+  </main>
+
+  <footer class="app-footer">
+    <p><strong>HabariHub</strong> aggregates public RSS excerpts. All full stories open directly on the original publisher's website.</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
