@@ -1,30 +1,15 @@
 /**
- * @typedef {Object} FeedSource
- * @property {string} name
- * @property {string} url
+ * @typedef {Object} LanguageBrief
+ * @property {string} headline
+ * @property {string[]} bullets
  */
 
 /**
- * @typedef {Object} RssEnclosure
- * @property {string} [link]
- */
-
-/**
- * @typedef {Object} RssItem
- * @property {string} [guid]
- * @property {string} [link]
- * @property {string} [title]
- * @property {string} [description]
- * @property {string} [content]
- * @property {string} [pubDate]
- * @property {string} [thumbnail]
- * @property {RssEnclosure} [enclosure]
- */
-
-/**
- * @typedef {Object} Rss2JsonResponse
- * @property {string} status
- * @property {RssItem[]} [items]
+ * @typedef {Object} AiBrief
+ * @property {string} [category]
+ * @property {LanguageBrief} [en]
+ * @property {LanguageBrief} [sw]
+ * @property {LanguageBrief} [sheng]
  */
 
 /**
@@ -34,24 +19,31 @@
  * @property {string} title
  * @property {string} snippet
  * @property {string} link
- * @property {string} pubDate
+ * @property {number} publishedAtMs
  * @property {string} image
+ * @property {string} [clusterId]
+ * @property {AiBrief} [briefs]
  */
 
-// 1. Configure Kenyan RSS feeds
-/** @type {FeedSource[]} */
-const FEEDS = [
-  { name: "Nation", url: "https://nation.africa/kenya/rss.xml" },
-  { name: "Standard", url: "https://www.standardmedia.co.ke/rss/headlines.php" },
-  { name: "Citizen", url: "https://www.citizen.digital/rss" },
-  { name: "Tuko", url: "https://www.tuko.co.ke/rss/all.rss" },
-  { name: "The Star", url: "https://www.the-star.co.ke/rss" }
-];
+// 1. Paste your Firebase Web Config here (Safe to be public when Firestore rules lock writes)
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDKbOJbG2GQFyxOKXVzKbd-21ajkY7qut4",
+  authDomain: "habarihub-46ca9.firebaseapp.com",
+  databaseURL: "https://habarihub-46ca9-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "habarihub-46ca9",
+  storageBucket: "habarihub-46ca9.firebasestorage.app",
+  messagingSenderId: "1048005304347",
+  appId: "1:1048005304347:web:71f39f5a1499b44f9998be",
+  measurementId: "G-V2HD2YZN90"
+};
 
-const RSS_BRIDGE = "https://api.rss2json.com/v1/api.json?rss_url=";
-const CACHE_KEY = "habarihub_cache_v1";
-const SAVED_KEY = "habarihub_saved_v1";
+firebase.initializeApp(FIREBASE_CONFIG);
+const db = firebase.firestore();
+
+const CACHE_KEY = "habarihub_cache_v2";
+const SAVED_KEY = "habarihub_saved_v2";
 const THEME_KEY = "habarihub_theme_v1";
+const BACKGROUND_REFRESH_MS = 15 * 60 * 1000;
 
 /** @type {NewsArticle[]} */
 let allArticles = [];
@@ -59,8 +51,12 @@ let allArticles = [];
 let savedArticles = JSON.parse(localStorage.getItem(SAVED_KEY) || "[]");
 let activeFilter = "all";
 let searchQuery = "";
+/** @type {NewsArticle | null} */
+let activeModalArticle = null;
+/** @type {"en" | "sw" | "sheng"} */
+let activeLang = "en";
 
-// DOM Elements
+// DOM
 const feedEl = /** @type {HTMLElement} */ (document.getElementById("news-feed"));
 const metaEl = /** @type {HTMLElement} */ (document.getElementById("feed-meta"));
 const dateDisplayEl = /** @type {HTMLElement} */ (document.getElementById("date-display"));
@@ -70,7 +66,15 @@ const refreshBtn = /** @type {HTMLButtonElement} */ (document.getElementById("re
 const themeToggle = /** @type {HTMLInputElement} */ (document.getElementById("theme-toggle"));
 const filterButtons = document.querySelectorAll(".pill");
 
-// Theme Setup (Bright Formal default, toggleable to Dark Cyan)
+const aiModal = /** @type {HTMLElement} */ (document.getElementById("ai-modal"));
+const modalSource = /** @type {HTMLElement} */ (document.getElementById("modal-source"));
+const modalTitle = /** @type {HTMLElement} */ (document.getElementById("modal-title"));
+const modalBody = /** @type {HTMLElement} */ (document.getElementById("modal-body"));
+const modalCompare = /** @type {HTMLElement} */ (document.getElementById("modal-compare"));
+const modalClose = /** @type {HTMLButtonElement} */ (document.getElementById("modal-close"));
+const modalListenBtn = /** @type {HTMLButtonElement} */ (document.getElementById("modal-listen-btn"));
+const modalOrigLink = /** @type {HTMLAnchorElement} */ (document.getElementById("modal-orig-link"));
+
 function initTheme() {
   const savedTheme = localStorage.getItem(THEME_KEY) || "light";
   document.documentElement.setAttribute("data-theme", savedTheme);
@@ -78,12 +82,11 @@ function initTheme() {
 }
 
 themeToggle.addEventListener("change", () => {
-  const nextTheme = themeToggle.checked ? "dark" : "light";
-  document.documentElement.setAttribute("data-theme", nextTheme);
-  localStorage.setItem(THEME_KEY, nextTheme);
+  const next = themeToggle.checked ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", next);
+  localStorage.setItem(THEME_KEY, next);
 });
 
-// Display today's formal date
 function setTodayDate() {
   dateDisplayEl.textContent = new Date().toLocaleDateString("en-KE", {
     weekday: "long",
@@ -93,41 +96,14 @@ function setTodayDate() {
   });
 }
 
-// Helpers
-/**
- * @param {string} [html=""]
- * @returns {string}
- */
-function stripHtml(html = "") {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  return doc.body.textContent || "";
-}
-
-/**
- * @param {string} text
- * @param {number} [maxWords=35]
- * @returns {string}
- */
-function truncateWords(text, maxWords = 35) {
-  const clean = stripHtml(text).replace(/\s+/g, " ").trim();
-  const words = clean.split(" ");
-  if (words.length <= maxWords) return clean;
-  return words.slice(0, maxWords).join(" ") + "...";
-}
-
-/**
- * @param {string} dateStr
- * @returns {string}
- */
-function formatTimeAgo(dateStr) {
-  const date = new Date(dateStr);
-  if (isNaN(date.getTime())) return "Recently";
-  const mins = Math.floor((Date.now() - date.getTime()) / 60000);
+/** @param {number} ms */
+function formatTimeAgo(ms) {
+  const mins = Math.floor((Date.now() - (ms || 0)) / 60000);
   if (mins < 1) return "Just now";
   if (mins < 60) return `${mins}m ago`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h ago`;
-  return date.toLocaleDateString("en-KE", { day: "numeric", month: "short" });
+  return new Date(ms).toLocaleDateString("en-KE", { day: "numeric", month: "short" });
 }
 
 function updateOnlineStatus() {
@@ -136,101 +112,92 @@ function updateOnlineStatus() {
   statusBadge.className = `status-badge ${online ? "online" : "offline"}`;
 }
 
-// Fetch all feeds in parallel
-async function fetchAllFeeds() {
+/** @param {string} [html=""] */
+function escapeHtml(html = "") {
+  const div = document.createElement("div");
+  div.textContent = html;
+  return div.innerHTML;
+}
+
+/** @param {boolean} [silent=false] */
+async function loadArticles(silent = false) {
   updateOnlineStatus();
-  metaEl.textContent = "Fetching latest stories from Kenyan newsrooms...";
+  if (!silent) metaEl.textContent = "Loading latest stories...";
 
-  const requests = FEEDS.map(async (feed) => {
-    try {
-      const res = await fetch(RSS_BRIDGE + encodeURIComponent(feed.url));
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      /** @type {Rss2JsonResponse} */
-      const data = await res.json();
-      if (data.status !== "ok" || !Array.isArray(data.items)) return [];
+  try {
+    const snap = await db
+      .collection("articles")
+      .orderBy("publishedAtMs", "desc")
+      .limit(50)
+      .get();
 
-      /** @type {NewsArticle[]} */
-      const items = data.items.slice(0, 10).map((item) => ({
-        id: item.guid || item.link || "",
-        source: feed.name,
-        title: stripHtml(item.title || ""),
-        snippet: truncateWords(item.description || item.content || "", 35),
-        link: item.link || "",
-        pubDate: item.pubDate || "",
-        image: item.thumbnail || item.enclosure?.link || ""
-      }));
-      return items;
-    } catch (err) {
-      console.warn(`Failed to fetch ${feed.name}:`, err);
-      return [];
+    /** @type {NewsArticle[]} */
+    const incoming = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    if (incoming.length === 0) {
+      if (!silent) metaEl.textContent = "No stories yet. Run the GitHub Action once.";
+      return;
     }
-  });
 
-  const results = await Promise.all(requests);
-  const combined = results.flat().sort((a, b) => new Date(b.pubDate).getTime() - new Date(a.pubDate).getTime());
-
-  if (combined.length > 0) {
-    allArticles = combined.slice(0, 50);
+    const prevTopId = allArticles[0]?.id;
+    allArticles = incoming;
     localStorage.setItem(CACHE_KEY, JSON.stringify(allArticles));
-    metaEl.textContent = `Showing ${allArticles.length} stories · Updated just now`;
-  } else {
-    loadFromCache();
-  }
 
-  renderFeed();
+    if (!silent) {
+      metaEl.textContent = `Showing ${allArticles.length} stories · Synced`;
+      renderFeed();
+    } else if (incoming[0]?.id !== prevTopId) {
+      renderFeed();
+    }
+  } catch (err) {
+    console.warn("Firestore read failed, using cache:", err);
+    if (!silent) loadFromCache();
+  }
 }
 
 function loadFromCache() {
   /** @type {NewsArticle[]} */
   const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "[]");
   if (cached.length > 0) {
-    allArticles = cached;
-    metaEl.textContent = `Cached Edition · ${cached.length} saved stories`;
+    allArticles = cached.sort((a, b) => (b.publishedAtMs || 0) - (a.publishedAtMs || 0));
+    metaEl.textContent = `Cached Edition · ${allArticles.length} stories`;
   } else {
-    metaEl.textContent = "Could not load feeds. Check your connection or RSS URLs.";
+    metaEl.textContent = "Offline and no cached stories yet.";
   }
 }
 
-// Save / Unsave favorite articles offline
-/**
- * @param {string} articleId
- */
+/** @param {string} articleId */
 function toggleSave(articleId) {
-  const exists = savedArticles.some((a) => a.id === articleId);
-  if (exists) {
+  if (savedArticles.some((a) => a.id === articleId)) {
     savedArticles = savedArticles.filter((a) => a.id !== articleId);
   } else {
     const target = allArticles.find((a) => a.id === articleId);
     if (target) savedArticles.unshift(target);
   }
+  savedArticles.sort((a, b) => (b.publishedAtMs || 0) - (a.publishedAtMs || 0));
   localStorage.setItem(SAVED_KEY, JSON.stringify(savedArticles));
   renderFeed();
 }
 
-// Render UI
 function renderFeed() {
-  let list = activeFilter === "saved" ? savedArticles : allArticles;
+  let list = [...(activeFilter === "saved" ? savedArticles : allArticles)].sort(
+    (a, b) => (b.publishedAtMs || 0) - (a.publishedAtMs || 0)
+  );
 
   if (activeFilter !== "all" && activeFilter !== "saved") {
     list = list.filter((a) => a.source === activeFilter);
   }
-
-  if (searchQuery.trim() !== "") {
+  if (searchQuery.trim()) {
     const q = searchQuery.toLowerCase();
     list = list.filter(
       (a) =>
-        a.title.toLowerCase().includes(q) ||
-        a.snippet.toLowerCase().includes(q) ||
-        a.source.toLowerCase().includes(q)
+        (a.title || "").toLowerCase().includes(q) ||
+        (a.snippet || "").toLowerCase().includes(q) ||
+        (a.source || "").toLowerCase().includes(q)
     );
   }
 
   if (list.length === 0) {
-    feedEl.innerHTML = `
-      <div class="empty-state">
-        <p>${activeFilter === "saved" ? "No saved articles yet. Tap ☆ Save on any story to keep it offline." : "No stories match your current filter."}</p>
-      </div>
-    `;
+    feedEl.innerHTML = `<div class="empty-state"><p>No stories match this view.</p></div>`;
     return;
   }
 
@@ -238,26 +205,34 @@ function renderFeed() {
     .map((article) => {
       const isSaved = savedArticles.some((a) => a.id === article.id);
       const safeImg = article.image
-        ? `<img src="${article.image}" class="card-img" alt="" loading="lazy" onerror="this.style.display='none'" />`
+        ? `<img src="${escapeHtml(article.image)}" class="card-img" alt="" loading="lazy" onerror="this.style.display='none'" />`
         : "";
+      const relatedCount = article.clusterId
+        ? allArticles.filter((x) => x.clusterId === article.clusterId && x.id !== article.id).length
+        : 0;
 
       return `
         <article class="card">
           ${safeImg}
           <div class="card-body">
             <div class="card-top">
-              <span class="source-tag">${article.source}</span>
-              <span class="time-tag">${formatTimeAgo(article.pubDate)}</span>
+              <span class="source-tag">${escapeHtml(article.source)}</span>
+              <span class="time-tag">${formatTimeAgo(article.publishedAtMs)}</span>
             </div>
-            <h2 class="card-title">${article.title}</h2>
-            <p class="card-snippet">${article.snippet}</p>
+            <h2 class="card-title">${escapeHtml(article.title)}</h2>
+            <p class="card-snippet">${escapeHtml(article.snippet)}</p>
             <div class="card-actions">
-              <a href="${article.link}" target="_blank" rel="noopener noreferrer" class="read-btn">
-                Read on ${article.source} →
+              <a href="${escapeHtml(article.link)}" target="_blank" rel="noopener noreferrer" class="read-btn">
+                Read on ${escapeHtml(article.source)} →
               </a>
-              <button class="save-btn ${isSaved ? "saved" : ""}" data-id="${encodeURIComponent(article.id)}">
-                ${isSaved ? "★ Saved" : "☆ Save"}
-              </button>
+              <div class="action-group">
+                <button class="ai-btn" data-id="${escapeHtml(article.id)}">
+                  ✨ ChuPaS AI${relatedCount > 0 ? ` (+${relatedCount})` : ""}
+                </button>
+                <button class="save-btn ${isSaved ? "saved" : ""}" data-id="${escapeHtml(article.id)}">
+                  ${isSaved ? "★ Saved" : "☆ Save"}
+                </button>
+              </div>
             </div>
           </div>
         </article>
@@ -265,38 +240,142 @@ function renderFeed() {
     })
     .join("");
 
-  document.querySelectorAll(".save-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const el = /** @type {HTMLElement} */ (btn);
-      toggleSave(decodeURIComponent(el.dataset.id || ""));
-    });
-  });
+  document.querySelectorAll(".save-btn").forEach((btn) =>
+    btn.addEventListener("click", () => toggleSave(/** @type {HTMLElement} */ (btn).dataset.id || ""))
+  );
+  document.querySelectorAll(".ai-btn").forEach((btn) =>
+    btn.addEventListener("click", () => openAiModal(/** @type {HTMLElement} */ (btn).dataset.id || ""))
+  );
 }
 
-// Event Listeners
-filterButtons.forEach((btn) => {
+// 5. Browser Text-to-Speech Reader
+/** @param {string} text @param {"en" | "sw" | "sheng"} lang */
+function speakText(text, lang) {
+  if (!("speechSynthesis" in window)) return;
+  window.speechSynthesis.cancel();
+  if (modalListenBtn.dataset.speaking === "true") {
+    modalListenBtn.dataset.speaking = "false";
+    modalListenBtn.textContent = "🔊 Listen";
+    return;
+  }
+
+  const utterance = new SpeechSynthesisUtterance(text);
+  const voices = window.speechSynthesis.getVoices();
+  const desired = lang === "sw" ? ["sw-KE", "sw-TZ", "sw"] : ["en-KE", "en-GB", "en-US", "en"];
+  const match = voices.find((v) => desired.some((prefix) => v.lang.toLowerCase().startsWith(prefix.toLowerCase())));
+  if (match) utterance.voice = match;
+  utterance.lang = match?.lang || (lang === "sw" ? "sw-KE" : "en-KE");
+  utterance.rate = 0.96;
+
+  utterance.onend = utterance.onerror = () => {
+    modalListenBtn.dataset.speaking = "false";
+    modalListenBtn.textContent = "🔊 Listen";
+  };
+
+  modalListenBtn.dataset.speaking = "true";
+  modalListenBtn.textContent = "⏹ Stop";
+  window.speechSynthesis.speak(utterance);
+}
+
+function renderModalBrief() {
+  if (!activeModalArticle) return;
+  const pack = activeModalArticle.briefs?.[activeLang] || {
+    headline: activeModalArticle.title,
+    bullets: [activeModalArticle.snippet || "No summary available yet."]
+  };
+  modalBody.innerHTML = `
+    <p class="modal-headline">${escapeHtml(pack.headline)}</p>
+    <ul class="summary-list">${(pack.bullets || []).map((b) => `<li>${escapeHtml(b)}</li>`).join("")}</ul>
+  `;
+
+  const related = activeModalArticle.clusterId
+    ? allArticles.filter((a) => a.clusterId === activeModalArticle.clusterId && a.id !== activeModalArticle.id)
+    : [];
+
+  if (related.length > 0) {
+    modalCompare.hidden = false;
+    modalCompare.innerHTML = `
+      <div class="compare-title">Cross-Paper Coverage (${related.length + 1} Sources)</div>
+      ${related
+        .map(
+          (r) => `
+        <a class="compare-item" href="${escapeHtml(r.link)}" target="_blank" rel="noopener noreferrer">
+          <strong>${escapeHtml(r.source)}:</strong> ${escapeHtml(r.title)}
+        </a>`
+        )
+        .join("")}
+    `;
+  } else {
+    modalCompare.hidden = true;
+    modalCompare.innerHTML = "";
+  }
+}
+
+/** @param {string} articleId */
+function openAiModal(articleId) {
+  const article = allArticles.find((a) => a.id === articleId) || savedArticles.find((a) => a.id === articleId);
+  if (!article) return;
+
+  activeModalArticle = article;
+  activeLang = "en";
+  document.querySelectorAll(".lang-btn").forEach((b) =>
+    b.classList.toggle("active", /** @type {HTMLElement} */ (b).dataset.lang === "en")
+  );
+  modalSource.textContent = article.source;
+  modalTitle.textContent = "ChuPaS AI Brief";
+  modalOrigLink.href = article.link;
+  renderModalBrief();
+  aiModal.hidden = false;
+}
+
+// Listeners
+filterButtons.forEach((btn) =>
   btn.addEventListener("click", () => {
     filterButtons.forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    const el = /** @type {HTMLElement} */ (btn);
-    activeFilter = el.dataset.source || "all";
+    activeFilter = /** @type {HTMLElement} */ (btn).dataset.source || "all";
     renderFeed();
-  });
-});
-
+  })
+);
 searchInput.addEventListener("input", (e) => {
-  const target = /** @type {HTMLInputElement} */ (e.target);
-  searchQuery = target.value;
+  searchQuery = /** @type {HTMLInputElement} */ (e.target).value;
   renderFeed();
 });
-
-refreshBtn.addEventListener("click", fetchAllFeeds);
+refreshBtn.addEventListener("click", () => loadArticles(false));
 window.addEventListener("online", updateOnlineStatus);
 window.addEventListener("offline", updateOnlineStatus);
 
-// Boot App
+modalClose.addEventListener("click", () => {
+  window.speechSynthesis?.cancel();
+  modalListenBtn.dataset.speaking = "false";
+  modalListenBtn.textContent = "🔊 Listen";
+  aiModal.hidden = true;
+});
+
+document.querySelectorAll(".lang-btn").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    activeLang = /** @type {"en" | "sw" | "sheng"} */ (/** @type {HTMLElement} */ (btn).dataset.lang || "en");
+    document.querySelectorAll(".lang-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderModalBrief();
+  })
+);
+
+modalListenBtn.addEventListener("click", () => {
+  if (!activeModalArticle) return;
+  const pack = activeModalArticle.briefs?.[activeLang] || {
+    headline: activeModalArticle.title,
+    bullets: [activeModalArticle.snippet || ""]
+  };
+  speakText(`${pack.headline}. ${(pack.bullets || []).join(". ")}`, activeLang);
+});
+
+// Boot + Silent 15m Firestore refresh
 initTheme();
 setTodayDate();
 loadFromCache();
 renderFeed();
-fetchAllFeeds();
+loadArticles(false);
+setInterval(() => {
+  if (navigator.onLine) loadArticles(true);
+}, BACKGROUND_REFRESH_MS);

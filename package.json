@@ -1,0 +1,12 @@
+{
+  "name": "habarihub-ingest",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "ingest": "node scripts/ingest.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.7.0",
+    "rss-parser": "^3.13.0"
+  }
+}
