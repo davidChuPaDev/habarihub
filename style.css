@@ -616,3 +616,33 @@ body {
   color: var(--accent);
   margin-right: 6px;
 }
+/* Reserve space so the fixed banner never covers the footer or last card */
+body {
+  padding-bottom: 84px;
+}
+
+.ad-banner-slot {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  min-height: 60px;
+  max-height: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--surface, #ffffff);
+  border-top: 1px solid var(--border, #e5e7eb);
+  z-index: 40; /* Stays below #ai-modal */
+}
+
+/* Hide the banner while the ChuPaS AI modal is open so reading/TTS stays clean */
+body:has(#ai-modal:not([hidden])) .ad-banner-slot {
+  display: none;
+}
+
+/* Keep the modal clearly on top even on older mobile browsers */
+.modal-backdrop {
+  z-index: 100;
+}

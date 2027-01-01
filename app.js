@@ -137,6 +137,18 @@ async function loadArticles(silent = false) {
       if (!silent) metaEl.textContent = "No stories yet. Run the GitHub Action once.";
       return;
     }
+    
+    function syncAdSlotVisibility() {
+  const adSlot = document.getElementById("ad-banner-slot");
+  if (!adSlot) return;
+  const shouldShow = navigator.onLine;
+  adSlot.style.display = shouldShow ? "flex" : "none";
+  document.body.style.paddingBottom = shouldShow ? "84px" : "0px";
+}
+
+window.addEventListener("online", syncAdSlotVisibility);
+window.addEventListener("offline", syncAdSlotVisibility);
+syncAdSlotVisibility();
 
     const prevTopId = allArticles[0]?.id;
     allArticles = incoming;
